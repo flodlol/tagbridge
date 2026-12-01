@@ -192,13 +192,21 @@ static void ApplyFolder(const FolderEntry& f) {
         }
         wstring want = L"%LOCALAPPDATA%\\Tagbridge\\icons\\" + name + L",0";
         if (_wcsicmp(cur.c_str(), want.c_str()) == 0) return;
-        DWORD a = GetFileAttributesW(ini.c_str());
-        if (a != INVALID_FILE_ATTRIBUTES) SetFileAttributesW(ini.c_str(), FILE_ATTRIBUTE_NORMAL);
-        WritePrivateProfileStringW(L".ShellClassInfo", L"IconResource", want.c_str(), ini.c_str());
+        // The shell's own API: it writes desktop.ini and tells every Explorer
+        // window. A plain file write plus SHChangeNotify did not (measured
+        // 2026-12-01: the old icon was still shown after 12 seconds).
+        wstring file = L"%LOCALAPPDATA%\\Tagbridge\\icons\\" + name;
+        SHFOLDERCUSTOMSETTINGS fcs = {sizeof(fcs)};
+        fcs.dwMask = FCSM_ICONFILE;
+        fcs.pszIconFile = file.data();
+        fcs.iIconIndex = 0;
+        SHGetSetFolderCustomSettings(&fcs, path.c_str(), FCS_FORCEWRITE);
         SetFileAttributesW(ini.c_str(), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
-        PathMakeSystemFolderW(path.c_str());
     } else {
         if (!StrStrIW(cur.c_str(), L"\\Tagbridge\\icons\\")) return;
+        SHFOLDERCUSTOMSETTINGS fcs = {sizeof(fcs)};
+        fcs.dwMask = FCSM_ICONFILE;
+        SHGetSetFolderCustomSettings(&fcs, path.c_str(), FCS_FORCEWRITE);
         SetFileAttributesW(ini.c_str(), FILE_ATTRIBUTE_NORMAL);
         WritePrivateProfileStringW(L".ShellClassInfo", L"IconResource", nullptr, ini.c_str());
         wstring text;
