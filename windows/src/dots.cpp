@@ -201,17 +201,16 @@ static int WINAPI HookDrawTextW(HDC dc, LPCWSTR text, int n, LPRECT rc, UINT fla
         return oDrawTextW(dc, text, n, rc, flags);
     }
     float h = (float)(rc->bottom - rc->top);
-    float d = std::max(7.0f, h * 0.30f), step = d * 0.62f;
+    // Finder style: the dots sit at the right edge of the Name column, and a
+    // long name is cut off before them.
+    float d = std::max(9.0f, h * 0.40f), step = d * 0.62f;
     int k = (int)std::min<size_t>(colors->size(), 3);
-    float total = d + step * (k - 1), gap = d * 0.55f;
+    float total = d + step * (k - 1), gap = d * 0.6f, pad = d * 0.5f;
     RECT r2 = *rc;
-    r2.right = std::max(r2.left, r2.right - (LONG)ceilf(total + gap));
+    r2.right = std::max(r2.left, r2.right - (LONG)ceilf(total + gap + pad));
     int ret = oDrawTextW(dc, text, n, &r2, flags);
-    RECT calc = r2;
-    oDrawTextW(dc, text, n, &calc, (flags | DT_CALCRECT) & ~DT_END_ELLIPSIS);
-    float end = (float)std::min(r2.left + (calc.right - calc.left), r2.right);
-    float cy = (rc->top + rc->bottom) / 2.0f, x = end + gap + d / 2;
-    COLORREF bg = GetPixel(dc, (int)(x + total), (int)cy);
+    float cy = (rc->top + rc->bottom) / 2.0f, x = rc->right - pad - total + d / 2;
+    COLORREF bg = GetPixel(dc, (int)(x - d), (int)cy);
     if (bg == CLR_INVALID) bg = DarkMode() ? RGB(25, 25, 25) : RGB(255, 255, 255);
     bool dark = DarkMode();
     for (int i = 0; i < k; i++) DrawDot(dc, x + step * i, cy, d / 2, FinderRgb((*colors)[i], dark), bg, i > 0);
