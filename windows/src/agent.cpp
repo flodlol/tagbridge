@@ -33,7 +33,53 @@ struct TagFolder {
 };
 static map<wstring, TagFolder> g_built;
 
-enum { T_IMPORT = 1, T_TAGSDIR, T_SCAN, T_ROOTCHANGE };
+enum { T_IMPORT = 1, T_TAGSDIR, T_SCAN, T_ROOTCHANGE, T_REPAINT };
+
+// ---------------------------------------------------------------------------
+// Tag dots in Explorer's file list: TagbridgeHook.dll is loaded into each
+// Explorer window's process (on this Windows build every window has its own).
+// New windows are noticed through an out-of-context WinEvent, so nothing polls.
+// ---------------------------------------------------------------------------
+
+static void LoadHookInto(DWORD pid) {
+    wchar_t dll[MAX_PATH];
+    GetModuleFileNameW(nullptr, dll, MAX_PATH);
+    PathRemoveFileSpecW(dll);
+    PathAppendW(dll, L"TagbridgeHook.dll");
+    if (GetFileAttributesW(dll) == INVALID_FILE_ATTRIBUTES) return;
+    HANDLE p = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION,
+                           FALSE, pid);
+    if (!p) return;
+    size_t bytes = (wcslen(dll) + 1) * sizeof(wchar_t);
+    void* mem = VirtualAllocEx(p, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (mem && WriteProcessMemory(p, mem, dll, bytes, nullptr)) {
+        // A second load of an already loaded DLL only bumps its count.
+        auto load = (LPTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
+        if (HANDLE t = CreateRemoteThread(p, nullptr, 0, load, mem, 0, nullptr)) {
+            WaitForSingleObject(t, 3000);
+            CloseHandle(t);
+        }
+    }
+    if (mem) VirtualFreeEx(p, mem, 0, MEM_RELEASE);
+    CloseHandle(p);
+}
+
+static BOOL CALLBACK ForExplorerWindow(HWND w, LPARAM action) {
+    wchar_t cls[32];
+    if (!GetClassNameW(w, cls, 32) || wcscmp(cls, L"CabinetWClass")) return TRUE;
+    if (action == 0) {
+        DWORD pid;
+        GetWindowThreadProcessId(w, &pid);
+        LoadHookInto(pid);
+    } else {
+        RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE);
+    }
+    return TRUE;
+}
+
+static void CALLBACK OnWindowShown(HWINEVENTHOOK, DWORD, HWND w, LONG obj, LONG child, DWORD, DWORD) {
+    if (obj == OBJID_WINDOW && child == CHILDID_SELF) ForExplorerWindow(w, 0);
+}
 #define WM_RUNQUEUE (WM_APP + 1)
 
 // ---------------------------------------------------------------------------
@@ -450,7 +496,11 @@ static void Commit(bool tagsChanged) {
     Prune();
     SaveState();
     Export();
-    if (tagsChanged) RebuildTagFolders();
+    if (tagsChanged) {
+        RebuildTagFolders();
+        // Open Explorer windows redraw their dots once the hook has seen the new state.
+        SetTimer(g_wnd, T_REPAINT, 700, nullptr);
+    }
 }
 
 // Follows moved/renamed/deleted items. Cheap: one attribute read per entry.
@@ -733,6 +783,9 @@ static void Startup() {
     if (!g_syncDir.empty()) StartWatch(g_wSync, g_syncDir, T_IMPORT, 2000, FALSE);
     StartWatch(g_wTags, TagsDir(), T_TAGSDIR, 700, TRUE);
     SetTimer(g_wnd, T_SCAN, 60 * 1000, nullptr);
+    EnumWindows(ForExplorerWindow, 0);
+    SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, OnWindowShown, 0, 0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
 
@@ -754,6 +807,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_TIMER: {
             if (wp != T_SCAN) KillTimer(h, wp);
+            if (wp == T_REPAINT) {
+                EnumWindows(ForExplorerWindow, 1);
+                return 0;
+            }
             bool tags = false, changed = false;
             if (wp == T_IMPORT) {
                 changed = Import(tags);
@@ -832,7 +889,7 @@ static int Install() {
     StopAgent();
     SHCreateDirectoryExW(nullptr, (dst + L"\\package").c_str(), nullptr);
     if (_wcsicmp(src.c_str(), dst.c_str()) != 0) {
-        for (const wchar_t* f : {L"tagbridge.exe", L"TagbridgeShell.dll", L"package\\AppxManifest.xml", L"package\\logo.png"}) {
+        for (const wchar_t* f : {L"tagbridge.exe", L"TagbridgeShell.dll", L"TagbridgeHook.dll", L"package\\AppxManifest.xml", L"package\\logo.png"}) {
             wstring to = dst + L"\\" + f;
             if (!CopyFileW((src + L"\\" + f).c_str(), to.c_str(), FALSE)) {
                 // In use by Explorer: move it aside, Windows lets that happen.

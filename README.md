@@ -22,9 +22,13 @@ the installer registers. That works without signing when Windows developer
 mode is on. Without developer mode, the installer falls back to the classic
 menu (*Show more options*).
 
-Explorer has no free slot to mark tagged files in the list: icon overlays are
-capped at 15, and OneDrive and Dropbox use all of them. Tags show in the
-menu and in the sidebar.
+**Tag dots in the file list** (Finder style, up to three overlapping): Explorer
+has no API for this, so the agent loads `TagbridgeHook.dll` into each Explorer
+window's process. It hooks the one call Explorer's list view uses to draw a
+name (`DrawTextW` from DUI70.dll; MinHook, vendored) and draws the dots after
+it. This is unsupported: if a Windows update changes how Explorer draws, the
+dots stop appearing and nothing else is affected. Applies to Details and List
+views; icon views (centered names) get no dots.
 
 ## macOS
 
