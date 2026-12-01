@@ -1,0 +1,7 @@
+// Everything the installer needs travels inside tagbridge.exe, so the
+// release is one file: TagbridgeSetup.exe.
+1 ICON "..\\package\\app.ico"
+101 RCDATA "..\\bin\\TagbridgeShell.dll"
+102 RCDATA "..\\bin\\TagbridgeHook.dll"
+103 RCDATA "..\\package\\AppxManifest.xml"
+104 RCDATA "..\\package\\logo.png"

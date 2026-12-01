@@ -6,3 +6,4 @@ windows/bin/
 *.lib
 *.pdb
 macos/tagbridge
+macos/build/

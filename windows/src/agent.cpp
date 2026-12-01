@@ -15,6 +15,7 @@
 #include <sddl.h>
 #include <shellapi.h>
 #include <set>
+#include <winhttp.h>
 using namespace tb;
 
 static State g;
@@ -33,7 +34,16 @@ struct TagFolder {
 };
 static map<wstring, TagFolder> g_built;
 
-enum { T_IMPORT = 1, T_TAGSDIR, T_SCAN, T_ROOTCHANGE, T_REPAINT };
+enum { T_IMPORT = 1, T_TAGSDIR, T_SCAN, T_ROOTCHANGE, T_REPAINT, T_UPDATE };
+
+#ifndef TB_VERSION
+#define TB_VERSION "0.0.0-dev"
+#endif
+#define TB_WIDEN2(x) L##x
+#define TB_WIDEN(x) TB_WIDEN2(x)
+#define TB_VERSION_W TB_WIDEN(TB_VERSION)
+static wstring InstallDir();
+static void DeleteLeftovers();
 
 // ---------------------------------------------------------------------------
 // Tag dots in Explorer's file list: TagbridgeHook.dll is loaded into each
@@ -784,9 +794,85 @@ static void Startup() {
     StartWatch(g_wTags, TagsDir(), T_TAGSDIR, 700, TRUE);
     SetTimer(g_wnd, T_SCAN, 60 * 1000, nullptr);
     EnumWindows(ForExplorerWindow, 0);
+    DeleteLeftovers();
+    SetTimer(g_wnd, T_UPDATE, 2 * 60 * 1000, nullptr);  // first check two minutes after sign-in
     SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, OnWindowShown, 0, 0,
                     WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+}
+
+// ---------------------------------------------------------------------------
+// Updates: once a day, the latest GitHub release. A newer TagbridgeSetup.exe
+// is downloaded and run with /install /quiet, which replaces this agent.
+// ---------------------------------------------------------------------------
+
+#define WM_RUNUPDATE (WM_APP + 2)
+static const wchar_t kReleaseApi[] = L"https://api.github.com/repos/flodlol/tagbridge/releases/latest";
+
+static bool HttpGet(const wstring& url, std::string& out) {
+    URL_COMPONENTS uc = {sizeof(uc)};
+    wchar_t host[256], path[2048];
+    uc.lpszHostName = host, uc.dwHostNameLength = 256, uc.lpszUrlPath = path, uc.dwUrlPathLength = 2048;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) return false;
+    bool ok = false;
+    HINTERNET s = WinHttpOpen(L"Tagbridge-updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+    HINTERNET c = s ? WinHttpConnect(s, host, uc.nPort, 0) : nullptr;
+    HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", path, nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE) : nullptr;
+    if (r && WinHttpSendRequest(r, L"Accept: application/vnd.github+json\r\n", (DWORD)-1, nullptr, 0, 0, 0) &&
+        WinHttpReceiveResponse(r, nullptr)) {
+        DWORD status = 0, len = sizeof(status);
+        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &len, nullptr);
+        if (status == 200) {
+            char buf[16384];
+            DWORD n;
+            while (WinHttpReadData(r, buf, sizeof(buf), &n) && n) out.append(buf, n);
+            ok = !out.empty();
+        }
+    }
+    if (r) WinHttpCloseHandle(r);
+    if (c) WinHttpCloseHandle(c);
+    if (s) WinHttpCloseHandle(s);
+    return ok;
+}
+
+// The string value of the first `"key": "..."` at or after `from`.
+static std::string JsonString(const std::string& j, const char* key, size_t from = 0, size_t* at = nullptr) {
+    size_t k = j.find(std::string("\"") + key + "\"", from);
+    if (k == std::string::npos) return "";
+    size_t q1 = j.find('"', j.find(':', k) + 1), q2 = q1 == std::string::npos ? q1 : j.find('"', q1 + 1);
+    if (q2 == std::string::npos) return "";
+    if (at) *at = q2;
+    return j.substr(q1 + 1, q2 - q1 - 1);
+}
+
+static bool Newer(const std::string& a, const std::string& b) {
+    int x[3] = {}, y[3] = {};
+    sscanf_s(a.c_str(), "%d.%d.%d", &x[0], &x[1], &x[2]);
+    sscanf_s(b.c_str(), "%d.%d.%d", &y[0], &y[1], &y[2]);
+    for (int i = 0; i < 3; i++)
+        if (x[i] != y[i]) return x[i] > y[i];
+    return false;
+}
+
+static DWORD WINAPI CheckForUpdate(LPVOID) {
+    std::string json;
+    if (!HttpGet(kReleaseApi, json)) return 0;
+    std::string tag = JsonString(json, "tag_name");
+    if (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V')) tag.erase(0, 1);
+    if (tag.empty() || !Newer(tag, TB_VERSION)) return 0;
+    std::string url;
+    for (size_t at = 0;;) {
+        std::string u = JsonString(json, "browser_download_url", at, &at);
+        if (u.empty()) break;
+        if (u.size() > 18 && u.compare(u.size() - 18, 18, "TagbridgeSetup.exe") == 0) url = u;
+    }
+    std::string exe;
+    if (url.empty() || !HttpGet(FromUtf8(url), exe) || exe.size() < 100000 || exe.compare(0, 2, "MZ") != 0) return 0;
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    auto* path = new wstring(wstring(tmp) + L"TagbridgeSetup-" + FromUtf8(tag) + L".exe");
+    if (!WriteFileAtomic(*path, exe) || !PostMessageW(g_wnd, WM_RUNUPDATE, 0, (LPARAM)path)) delete path;
+    return 0;
 }
 
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -797,6 +883,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             g_queue.push_back(wstring((const wchar_t*)cds->lpData, cds->cbData / sizeof(wchar_t) - 1));
             PostMessageW(h, WM_RUNQUEUE, 0, 0);
             return TRUE;
+        }
+        case WM_RUNUPDATE: {
+            auto* path = (wstring*)lp;
+            wstring cmd = L"\"" + *path + L"\" /install /quiet";
+            STARTUPINFOW si = {sizeof(si)};
+            PROCESS_INFORMATION pi;
+            // The new installer stops this agent and starts its own.
+            if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi))
+                CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+            delete path;
+            return 0;
         }
         case WM_RUNQUEUE:
             while (!g_queue.empty()) {
@@ -809,6 +906,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             if (wp != T_SCAN) KillTimer(h, wp);
             if (wp == T_REPAINT) {
                 EnumWindows(ForExplorerWindow, 1);
+                return 0;
+            }
+            if (wp == T_UPDATE) {
+                SetTimer(h, T_UPDATE, 24 * 3600 * 1000, nullptr);
+                if (!strstr(TB_VERSION, "dev"))
+                    if (HANDLE t = CreateThread(nullptr, 0, CheckForUpdate, nullptr, 0, nullptr)) CloseHandle(t);
                 return 0;
             }
             bool tags = false, changed = false;
@@ -880,6 +983,34 @@ static DWORD PowerShell(const wstring& script) {
     return code;
 }
 
+// Writes a file of the install folder. One that is in use (the DLLs, loaded by
+// Explorer) is moved aside first, which Windows allows; the agent deletes
+// those leftovers once nothing holds them any more.
+static bool Place(const wstring& to, const void* data, size_t size) {
+    wstring tmp = to + L".new";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wr = 0;
+    BOOL ok = WriteFile(h, data, (DWORD)size, &wr, nullptr) && wr == size;
+    CloseHandle(h);
+    if (ok && !MoveFileExW(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        wstring aside = to + L"." + std::to_wstring(GetTickCount64()) + L".old";
+        ok = MoveFileExW(to.c_str(), aside.c_str(), 0) && MoveFileExW(tmp.c_str(), to.c_str(), 0);
+    }
+    if (!ok) DeleteFileW(tmp.c_str());
+    return ok;
+}
+
+static void DeleteLeftovers() {
+    wstring dir = InstallDir();
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*.old").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+    while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
 static int Install() {
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -889,14 +1020,24 @@ static int Install() {
     StopAgent();
     SHCreateDirectoryExW(nullptr, (dst + L"\\package").c_str(), nullptr);
     if (_wcsicmp(src.c_str(), dst.c_str()) != 0) {
-        for (const wchar_t* f : {L"tagbridge.exe", L"TagbridgeShell.dll", L"TagbridgeHook.dll", L"package\\AppxManifest.xml", L"package\\logo.png"}) {
-            wstring to = dst + L"\\" + f;
-            if (!CopyFileW((src + L"\\" + f).c_str(), to.c_str(), FALSE)) {
-                // In use by Explorer: move it aside, Windows lets that happen.
-                wstring aside = to + L"." + std::to_wstring(GetTickCount64()) + L".old";
-                MoveFileExW(to.c_str(), aside.c_str(), MOVEFILE_REPLACE_EXISTING);
-                if (!CopyFileW((src + L"\\" + f).c_str(), to.c_str(), FALSE)) return 1;
-            }
+        std::string me;
+        HANDLE h = CreateFileW(self, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            LARGE_INTEGER sz;
+            GetFileSizeEx(h, &sz);
+            me.resize((size_t)sz.QuadPart);
+            DWORD rd;
+            ReadFile(h, me.data(), (DWORD)me.size(), &rd, nullptr);
+            CloseHandle(h);
+        }
+        if (me.empty() || !Place(dst + L"\\tagbridge.exe", me.data(), me.size())) return 1;
+        static const std::pair<int, const wchar_t*> files[] = {
+            {101, L"TagbridgeShell.dll"}, {102, L"TagbridgeHook.dll"},
+            {103, L"package\\AppxManifest.xml"}, {104, L"package\\logo.png"}};
+        for (auto& [id, name] : files) {
+            HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+            if (!r || !Place(dst + L"\\" + name, LockResource(LoadResource(nullptr, r)), SizeofResource(nullptr, r)))
+                return 1;
         }
     }
     wstring exe = dst + L"\\tagbridge.exe", dll = dst + L"\\TagbridgeShell.dll";
@@ -944,6 +1085,8 @@ static int Install() {
     RegSet(un, L"DisplayName", L"Tagbridge");
     RegSet(un, L"DisplayIcon", TagIcon(0, true));
     RegSet(un, L"Publisher", L"Tagbridge");
+    RegSet(un, L"DisplayVersion", FromUtf8(TB_VERSION));
+    RegSet(un, L"URLInfoAbout", L"https://github.com/flodlol/tagbridge");
     RegSet(un, L"UninstallString", L"\"" + exe + L"\" /uninstall");
     RegSet(un, L"InstallLocation", dst);
     RegSetDw(un, L"NoModify", 1);
@@ -999,7 +1142,28 @@ static int Uninstall() {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-    if (StrStrIW(cmdLine, L"/install")) return Install();
+    if (StrStrIW(cmdLine, L"/install")) return Install();  // also /install /quiet (updates)
+    // Double-clicked TagbridgeSetup.exe: anywhere but the install folder.
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    PathRemoveFileSpecW(self);
+    if (!*cmdLine && _wcsicmp(self, InstallDir().c_str()) != 0) {
+        if (MessageBoxW(nullptr,
+                        L"Install Tagbridge?\n\nFinder-style tags and folder colors in File Explorer, synced with "
+                        L"your other devices through OneDrive. It installs for your account only and updates itself.",
+                        L"Tagbridge " TB_VERSION_W, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK)
+            return 0;
+        if (Install() != 0) {
+            MessageBoxW(nullptr, L"Tagbridge could not be installed.", L"Tagbridge", MB_OK | MB_ICONERROR);
+            return 1;
+        }
+        MessageBoxW(nullptr,
+                    L"Tagbridge is installed.\n\nRight-click a file or folder for Tags and Customize Folder (in the "
+                    L"Windows 11 menu they are under App extensions; Customise menu can pin them). Tags also appear "
+                    L"in the sidebar, and as dots in Explorer windows you open from now on.",
+                    L"Tagbridge", MB_OK | MB_ICONINFORMATION);
+        return 0;
+    }
     if (StrStrIW(cmdLine, L"/uninstall")) return Uninstall();
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\TagbridgeAgent");

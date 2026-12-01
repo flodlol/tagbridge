@@ -1,0 +1,35 @@
+#!/bin/sh
+# Runs as root after the .pkg is installed: sets Tagbridge up for the user
+# who is logged in. Everything goes into that user's own Library, so the agent
+# can later update itself without admin rights.
+STAGE="/Library/Application Support/Tagbridge"
+USER_NAME=$(stat -f%Su /dev/console)
+[ -z "$USER_NAME" ] || [ "$USER_NAME" = "root" ] && exit 0
+USER_ID=$(id -u "$USER_NAME")
+HOME_DIR=$(dscl . -read "/Users/$USER_NAME" NFSHomeDirectory | awk '{print $2}')
+DIR="$HOME_DIR/Library/Application Support/Tagbridge"
+PLIST="$HOME_DIR/Library/LaunchAgents/app.tagbridge.agent.plist"
+
+mkdir -p "$DIR" "$HOME_DIR/Library/LaunchAgents"
+cp "$STAGE/tagbridge" "$DIR/tagbridge"
+cp "$STAGE/uninstall.sh" "$DIR/uninstall.sh"
+chmod 755 "$DIR/tagbridge" "$DIR/uninstall.sh"
+cat > "$PLIST" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>app.tagbridge.agent</string>
+  <key>ProgramArguments</key><array><string>$DIR/tagbridge</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ProcessType</key><string>Background</string>
+  <key>LowPriorityIO</key><true/>
+  <key>Nice</key><integer>10</integer>
+  <key>StandardErrorPath</key><string>$DIR/agent.log</string>
+</dict></plist>
+P
+chown -R "$USER_NAME" "$DIR" "$PLIST"
+launchctl bootout "gui/$USER_ID/app.tagbridge.agent" 2>/dev/null || true
+launchctl bootstrap "gui/$USER_ID" "$PLIST"
+rm -rf "$STAGE"
+exit 0

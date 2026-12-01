@@ -13,9 +13,11 @@ OneDrive. No server, no account, no UI of its own: Finder and Explorer are the U
 - **Tags** in the navigation pane: one folder per tag listing its items. Delete
   a shortcut there to untag; delete a tag's folder to delete the tag.
 
-Install: build (`windows\build.cmd`, needs VS Build Tools), then run
-`bin\tagbridge.exe /install`. Per user, no admin. Uninstall from
-*Settings ▸ Apps* or `tagbridge.exe /uninstall`.
+**Install:** download `TagbridgeSetup.exe` from the
+[latest release](https://github.com/flodlol/tagbridge/releases/latest) and run it.
+It installs for your account only, with no admin rights. Uninstall from
+*Settings ▸ Apps*. To build it yourself, run `windowsuild.cmd` (needs the VS
+Build Tools).
 
 The menus are in Windows 11's new context menu through a sparse package that
 the installer registers. That works without signing when Windows developer
@@ -33,8 +35,21 @@ views; icon views (centered names) get no dots.
 ## macOS
 
 Finder tags and Finder's *Customize Folder* (Tahoe) are used as they are.
-`macos/install.sh` builds and starts a background agent (`uninstall.sh`
-removes it). Existing Finder tags are imported on first run.
+
+**Install:** download `Tagbridge.pkg` from the
+[latest release](https://github.com/flodlol/tagbridge/releases/latest) and open it.
+It isn't signed by Apple, so the first time, Control-click it and choose **Open**.
+It sets up a background agent for the logged-in user and imports your existing
+Finder tags. To remove it, run
+`~/Library/Application Support/Tagbridge/uninstall.sh`. To build it yourself,
+run `macos/build-pkg.sh` (or `macos/install.sh` to build and install from
+source).
+
+## Updates
+
+Both agents check the latest GitHub release once a day and update themselves
+silently, with no admin rights. Pushing a `v*` tag builds and publishes a release
+(`.github/workflows/release.yml`).
 
 ## Sync
 

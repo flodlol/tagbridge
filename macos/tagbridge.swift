@@ -15,6 +15,8 @@ let tagsAttr = "com.apple.metadata:_kMDItemUserTags"
 let folderAttr = "com.apple.icon.folder#S"
 let folderAttrs = [folderAttr, "com.apple.icon.folder"]
 let tombstoneMs: Int64 = 90 * 24 * 3600 * 1000
+let tbVersion = "0.0.0-dev"  // set by build-pkg.sh; dev builds never update themselves
+let releaseApi = "https://api.github.com/repos/flodlol/tagbridge/releases/latest"
 
 func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 func nfc(_ s: String) -> String { s.precomposedStringWithCanonicalMapping }
@@ -474,6 +476,62 @@ func startEvents() {
 
 // MARK: - Main
 
+// MARK: - Updates
+
+// Once a day: if the latest GitHub release is newer, download its universal
+// binary, check that it runs and reports that version, swap it in and let
+// launchd restart the agent. All in the user's own folder: no admin needed.
+func newer(_ a: String, _ b: String) -> Bool {
+    let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
+    for i in 0..<3 {
+        let p = i < x.count ? x[i] : 0, q = i < y.count ? y[i] : 0
+        if p != q { return p > q }
+    }
+    return false
+}
+
+func checkForUpdate() {
+    if tbVersion.contains("dev") { return }
+    var req = URLRequest(url: URL(string: releaseApi)!)
+    req.setValue("Tagbridge-updater", forHTTPHeaderField: "User-Agent")
+    URLSession.shared.dataTask(with: req) { data, _, _ in
+        guard let data, let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              var tag = j["tag_name"] as? String else { return }
+        if tag.hasPrefix("v") { tag.removeFirst() }
+        guard newer(tag, tbVersion), let assets = j["assets"] as? [[String: Any]],
+              let link = assets.compactMap({ $0["browser_download_url"] as? String }).first(where: { $0.hasSuffix("/tagbridge-macos") }),
+              let url = URL(string: link) else { return }
+        URLSession.shared.downloadTask(with: url) { file, _, _ in
+            guard let file, let me = Bundle.main.executablePath else { return }
+            let tmp = me + ".new"
+            try? fm.removeItem(atPath: tmp)
+            guard (try? fm.moveItem(at: file, to: URL(fileURLWithPath: tmp))) != nil else { return }
+            chmod(tmp, 0o755)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: tmp)
+            p.arguments = ["--version"]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            guard (try? p.run()) != nil else { return }
+            p.waitUntilExit()
+            let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            guard out.trimmingCharacters(in: .whitespacesAndNewlines) == tag, rename(tmp, me) == 0 else {
+                try? fm.removeItem(atPath: tmp)
+                return
+            }
+            log("Tagbridge: updated to \(tag)")
+            let k = Process()
+            k.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            k.arguments = ["kickstart", "-k", "gui/\(getuid())/app.tagbridge.agent"]
+            try? k.run()
+        }.resume()
+    }.resume()
+}
+
+if CommandLine.arguments.contains("--version") {
+    print(tbVersion)
+    exit(0)
+}
 setpriority(PRIO_PROCESS, 0, 10)
 if let text = try? String(contentsOfFile: statePath, encoding: .utf8) { st.parse(text) }
 let firstRun = st.deviceId.isEmpty
@@ -488,4 +546,6 @@ reconcile(full: firstRun)
 commit()
 startEvents()
 Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { _ in reconcile(full: false) }
+DispatchQueue.main.asyncAfter(deadline: .now() + 120) { checkForUpdate() }
+Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in checkForUpdate() }
 RunLoop.main.run()
