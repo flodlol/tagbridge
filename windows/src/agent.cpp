@@ -854,12 +854,35 @@ static bool Newer(const std::string& a, const std::string& b) {
     return false;
 }
 
+// One line per check in %LOCALAPPDATA%\Tagbridge\update.log (kept small).
+static void UpdateLog(const std::string& line) {
+    wstring p = LocalDir() + L"\\update.log";
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a) && a.nFileSizeLow > 64 * 1024) DeleteFileW(p.c_str());
+    HANDLE h = CreateFileW(p.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char stamp[32];
+    sprintf_s(stamp, "%04d-%02d-%02d %02d:%02d ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
+    std::string s = stamp + line + "\r\n";
+    DWORD w;
+    WriteFile(h, s.data(), (DWORD)s.size(), &w, nullptr);
+    CloseHandle(h);
+}
+
 static DWORD WINAPI CheckForUpdate(LPVOID) {
     std::string json;
-    if (!HttpGet(kReleaseApi, json)) return 0;
+    if (!HttpGet(kReleaseApi, json)) {
+        UpdateLog("check failed: no answer from GitHub (" + std::to_string(GetLastError()) + ")");
+        return 0;
+    }
     std::string tag = JsonString(json, "tag_name");
     if (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V')) tag.erase(0, 1);
-    if (tag.empty() || !Newer(tag, TB_VERSION)) return 0;
+    if (tag.empty() || !Newer(tag, TB_VERSION)) {
+        UpdateLog("up to date (" TB_VERSION ", latest " + tag + ")");
+        return 0;
+    }
     std::string url;
     for (size_t at = 0;;) {
         std::string u = JsonString(json, "browser_download_url", at, &at);
@@ -867,11 +890,19 @@ static DWORD WINAPI CheckForUpdate(LPVOID) {
         if (u.size() > 18 && u.compare(u.size() - 18, 18, "TagbridgeSetup.exe") == 0) url = u;
     }
     std::string exe;
-    if (url.empty() || !HttpGet(FromUtf8(url), exe) || exe.size() < 100000 || exe.compare(0, 2, "MZ") != 0) return 0;
+    if (url.empty() || !HttpGet(FromUtf8(url), exe) || exe.size() < 100000 || exe.compare(0, 2, "MZ") != 0) {
+        UpdateLog("download of " + tag + " failed");
+        return 0;
+    }
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
     auto* path = new wstring(wstring(tmp) + L"TagbridgeSetup-" + FromUtf8(tag) + L".exe");
-    if (!WriteFileAtomic(*path, exe) || !PostMessageW(g_wnd, WM_RUNUPDATE, 0, (LPARAM)path)) delete path;
+    if (!WriteFileAtomic(*path, exe) || !PostMessageW(g_wnd, WM_RUNUPDATE, 0, (LPARAM)path)) {
+        UpdateLog("could not start the " + tag + " installer");
+        delete path;
+        return 0;
+    }
+    UpdateLog("updating " TB_VERSION " -> " + tag);
     return 0;
 }
 
