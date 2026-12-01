@@ -17,9 +17,14 @@ Install: build (`windows\build.cmd`, needs VS Build Tools), then run
 `bin\tagbridge.exe /install`. Per user, no admin. Uninstall from
 *Settings ▸ Apps* or `tagbridge.exe /uninstall`.
 
-Limitations: the menus are in the classic context menu (*Show more options* /
-Shift+F10). Explorer has no supported way to draw colored dots next to file
-names without injecting code into it, so tags show in the menu and the sidebar.
+The menus are in Windows 11's new context menu through a sparse package that
+the installer registers. That works without signing when Windows developer
+mode is on. Without developer mode, the installer falls back to the classic
+menu (*Show more options*).
+
+Explorer has no free slot to mark tagged files in the list: icon overlays are
+capped at 15, and OneDrive and Dropbox use all of them. Tags show in the
+menu and in the sidebar.
 
 ## macOS
 

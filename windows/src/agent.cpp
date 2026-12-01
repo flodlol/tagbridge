@@ -288,6 +288,22 @@ static wstring TagIcon(int color, bool all) {
     return p;
 }
 
+// Icons the context menus show: a dot per tag color and a folder per folder
+// color, each also in a selected ("-on") version.
+static void EnsureMenuIcons() {
+    auto missing = [](const wstring& p) { return GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES; };
+    CreateDirectoryW(IconsDir().c_str(), nullptr);
+    TagIcon(0, true);
+    for (int c = 0; c <= 7; c++) {
+        wstring n = std::to_wstring(c);
+        TagIcon(c, false);
+        if (missing(IconsDir() + L"\\tag-" + n + L"-on.ico")) BuildTagIcon(c, false, IconsDir() + L"\\tag-" + n + L"-on.ico", true);
+        if (missing(IconsDir() + L"\\folder-" + n + L".ico")) BuildFolderIcon(c, L'-', L"", L"", IconsDir() + L"\\folder-" + n + L".ico");
+        if (missing(IconsDir() + L"\\folder-" + n + L"-on.ico"))
+            BuildFolderIcon(c, L's', L"checkmark.circle.fill", L"", IconsDir() + L"\\folder-" + n + L"-on.ico");
+    }
+}
+
 static void SetFolderIcon(const wstring& dir, const wstring& ico) {
     wstring ini = dir + L"\\desktop.ini";
     if (_wcsicmp(IniValue(ini).c_str(), (ico + L",0").c_str()) == 0) return;
@@ -701,6 +717,7 @@ static void Startup() {
 
     bool tagsChanged = true;
     Import(tagsChanged);
+    EnsureMenuIcons();
     Scan();
     for (auto& [k, f] : g.folders)
         if (f.Custom()) ApplyFolder(f);
@@ -783,6 +800,21 @@ static const wchar_t* kKeys[] = {
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Tagbridge",
 };
 
+static DWORD PowerShell(const wstring& script) {
+    wstring cmd = L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script +
+                  L"; exit [int](-not $?)\"";
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+        return 1;
+    WaitForSingleObject(pi.hProcess, 120000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code;
+}
+
 static int Install() {
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -790,9 +822,9 @@ static int Install() {
     src = src.substr(0, src.rfind(L'\\'));
     wstring dst = InstallDir();
     StopAgent();
-    SHCreateDirectoryExW(nullptr, dst.c_str(), nullptr);
+    SHCreateDirectoryExW(nullptr, (dst + L"\\package").c_str(), nullptr);
     if (_wcsicmp(src.c_str(), dst.c_str()) != 0) {
-        for (const wchar_t* f : {L"tagbridge.exe", L"TagbridgeShell.dll"}) {
+        for (const wchar_t* f : {L"tagbridge.exe", L"TagbridgeShell.dll", L"package\\AppxManifest.xml", L"package\\logo.png"}) {
             wstring to = dst + L"\\" + f;
             if (!CopyFileW((src + L"\\" + f).c_str(), to.c_str(), FALSE)) {
                 // In use by Explorer: move it aside, Windows lets that happen.
@@ -807,8 +839,21 @@ static int Install() {
     RegSet(clsid, nullptr, L"Tagbridge");
     RegSet(clsid + L"\\InprocServer32", nullptr, dll);
     RegSet(clsid + L"\\InprocServer32", L"ThreadingModel", L"Apartment");
-    RegSet(kKeys[0], nullptr, kShellExtClsid);
-    RegSet(kKeys[1], nullptr, kShellExtClsid);
+    EnsureMenuIcons();
+    // Windows 11 menu: a sparse package registered from its manifest (the
+    // files stay here). Windows accepts that without a signature when
+    // developer mode is on; otherwise the classic menu handler is used. The
+    // package's commands also appear under "Show more options", so only one
+    // of the two is ever registered.
+    bool packaged = PowerShell(L"Get-AppxPackage Tagbridge | Remove-AppxPackage; Add-AppxPackage -Register '" + dst +
+                               L"\\package\\AppxManifest.xml' -ExternalLocation '" + dst + L"'") == 0;
+    if (packaged) {
+        RegDeleteTreeW(HKEY_CURRENT_USER, kKeys[0]);
+        RegDeleteTreeW(HKEY_CURRENT_USER, kKeys[1]);
+    } else {
+        RegSet(kKeys[0], nullptr, kShellExtClsid);
+        RegSet(kKeys[1], nullptr, kShellExtClsid);
+    }
 
     // Sidebar entry: a shell folder that shows %LOCALAPPDATA%\Tagbridge\Tags.
     CreateDirectoryW(LocalDir().c_str(), nullptr);
@@ -868,6 +913,7 @@ static void DeleteTree(const wstring& dir) {
 // reinstall picks everything up again) and the folders' desktop.ini lines.
 static int Uninstall() {
     StopAgent();
+    PowerShell(L"Get-AppxPackage Tagbridge | Remove-AppxPackage");
     RegDeleteTreeW(HKEY_CURRENT_USER, (L"Software\\Classes\\CLSID\\" + wstring(kShellExtClsid)).c_str());
     RegDeleteTreeW(HKEY_CURRENT_USER, (L"Software\\Classes\\CLSID\\" + wstring(kSidebarClsid)).c_str());
     for (auto k : kKeys) RegDeleteTreeW(HKEY_CURRENT_USER, k);

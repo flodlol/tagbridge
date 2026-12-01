@@ -1,5 +1,5 @@
 @echo off
-rem Builds tagbridge.exe and TagbridgeShell.dll into windows\bin (x64, static CRT).
+rem Builds tagbridge.exe, TagbridgeShell.dll and Tagbridge.msix into windows\bin (x64, static CRT).
 setlocal
 set VS=%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools
 if not exist "%VS%" set VS=%ProgramFiles%\Microsoft Visual Studio\2022\Community
@@ -12,5 +12,7 @@ cl %CF% src\agent.cpp src\ui.cpp /Febin\tagbridge.exe /link /SUBSYSTEM:WINDOWS ^
   dwmapi.lib uxtheme.lib gdiplus.lib normaliz.lib msimg32.lib || exit /b 1
 cl %CF% /LD src\shellext.cpp /Febin\TagbridgeShell.dll /link /DEF:shellext.def ^
   shell32.lib ole32.lib shlwapi.lib user32.lib gdi32.lib advapi32.lib normaliz.lib || exit /b 1
+rem Sparse package manifest for the Windows 11 context menu.
+xcopy /y /q package bin\package\ >nul
 del bin\*.obj bin\*.exp bin\*.lib 2>nul
 echo Built windows\bin

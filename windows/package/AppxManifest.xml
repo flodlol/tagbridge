@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sparse package: gives TagbridgeShell.dll the identity Windows 11 requires
+     for entries in its new context menu. The files stay in the install folder. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+         xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+         xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+         xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap10 desktop4 desktop5 com rescap">
+  <Identity Name="Tagbridge" Version="1.0.0.0" ProcessorArchitecture="x64"
+            Publisher="CN=Tagbridge" />
+  <Properties>
+    <DisplayName>Tagbridge</DisplayName>
+    <PublisherDisplayName>Tagbridge</PublisherDisplayName>
+    <Logo>logo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+  <Applications>
+    <Application Id="Tagbridge" Executable="tagbridge.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements AppListEntry="none" DisplayName="Tagbridge" Description="Tagbridge"
+                          BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png" />
+      <Extensions>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="*">
+              <desktop5:Verb Id="TagbridgeTags" Clsid="6C1F3A54-8E1D-4B7A-9C42-3F0B7A1E5D21" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="TagbridgeTags" Clsid="6C1F3A54-8E1D-4B7A-9C42-3F0B7A1E5D21" />
+              <desktop5:Verb Id="TagbridgeFolder" Clsid="6C1F3A55-8E1D-4B7A-9C42-3F0B7A1E5D21" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="Tagbridge">
+              <com:Class Id="6C1F3A54-8E1D-4B7A-9C42-3F0B7A1E5D21" Path="TagbridgeShell.dll" ThreadingModel="STA" />
+              <com:Class Id="6C1F3A55-8E1D-4B7A-9C42-3F0B7A1E5D21" Path="TagbridgeShell.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

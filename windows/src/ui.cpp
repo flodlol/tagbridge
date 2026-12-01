@@ -307,7 +307,7 @@ bool BuildFolderIcon(int color, wchar_t kind, const wstring& value, const wstrin
     return WriteIco(outIco, pngs);
 }
 
-bool BuildTagIcon(int color, bool all, const wstring& outIco) {
+bool BuildTagIcon(int color, bool all, const wstring& outIco, bool check) {
     static const int sizes[] = {16, 20, 24, 32, 48, 64, 256};
     vector<std::pair<int, std::string>> pngs;
     for (int s : sizes) {
@@ -332,7 +332,27 @@ bool BuildTagIcon(int color, bool all, const wstring& outIco) {
             dot(s * 0.50f, r, 5, false);
             dot(s * 0.72f, r, 4, false);
         } else {
-            dot(s / 2.f, s * 0.30f, color, color == 0);
+            float r = check ? s * 0.42f : s * 0.30f;
+            dot(s / 2.f, r, color, color == 0 && !check);
+            if (check) {  // selected: a checkmark inside the dot
+                if (color == 0) dot(s / 2.f, r, 1, false);
+                Com<ID2D1SolidColorBrush> w;
+                rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &w);
+                Com<ID2D1PathGeometry> g;
+                D2()->CreatePathGeometry(&g);
+                Com<ID2D1GeometrySink> sink;
+                g->Open(&sink);
+                sink->BeginFigure(D2D1::Point2F(s * 0.31f, s * 0.51f), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddLine(D2D1::Point2F(s * 0.44f, s * 0.64f));
+                sink->AddLine(D2D1::Point2F(s * 0.69f, s * 0.38f));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                sink->Close();
+                Com<ID2D1StrokeStyle> ss;
+                D2()->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                                                    D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+                                        nullptr, 0, &ss);
+                rt->DrawGeometry(g, w, s * 0.09f, ss);
+            }
         }
         rt->EndDraw();
         std::string png;
