@@ -1,0 +1,4 @@
+LIBRARY TagbridgeShell
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

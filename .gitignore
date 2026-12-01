@@ -1,4 +1,8 @@
-*.dll
-*.pdb
+windows/bin/
 *.obj
-ensaio/
+*.exe
+*.dll
+*.exp
+*.lib
+*.pdb
+macos/tagbridge
